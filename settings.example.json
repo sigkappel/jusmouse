@@ -1,0 +1,263 @@
+{
+  "device": "",
+  "holdMs": 300,
+  "debug": false,
+  "buttons": {
+    "BTN_SIDE": {
+      "ring": true
+    },
+    "BTN_MIDDLE": {
+      "tap": [
+        "KEY_LEFTCTRL",
+        "KEY_INSERT"
+      ],
+      "hold": [
+        "KEY_LEFTMETA"
+      ]
+    },
+    "BTN_EXTRA": {
+      "tap": [
+        "KEY_LEFTSHIFT",
+        "KEY_INSERT"
+      ],
+      "hold": [
+        "KEY_LEFTMETA"
+      ]
+    }
+  },
+  "ring": {
+    "layout": "ring",
+    "labelStyle": "icons",
+    "follow": true,
+    "followGap": 100,
+    "followDelay": 0,
+    "followDuration": 250,
+    "radius": 92,
+    "keySize": 58,
+    "keyUnit": 50,
+    "keyGap": 6,
+    "debug": false,
+    "items": [
+      {
+        "label": "Space",
+        "keys": [
+          "space"
+        ],
+        "kb": [
+          1.25,
+          2,
+          3.5
+        ]
+      },
+      {
+        "label": "Backspace",
+        "symbol": "⌫",
+        "keys": [
+          "BackSpace"
+        ],
+        "kb": [
+          3,
+          0,
+          2
+        ]
+      },
+      {
+        "label": "Delete",
+        "symbol": "⌦",
+        "keys": [
+          "Delete"
+        ],
+        "kb": [
+          5,
+          0,
+          1
+        ]
+      },
+      {
+        "label": "Enter",
+        "symbol": "⏎",
+        "keys": [
+          "Return"
+        ],
+        "kb": [
+          3.75,
+          1,
+          2.25
+        ]
+      },
+      {
+        "label": "Tab",
+        "symbol": "⇥",
+        "keys": [
+          "Tab"
+        ],
+        "kb": [
+          0,
+          1,
+          1.5
+        ]
+      },
+      {
+        "label": "Select all",
+        "icon": "edit-select-all-symbolic",
+        "keys": [
+          "Control_L",
+          "a"
+        ],
+        "keysByApp": {
+          "com.mitchellh.ghostty": [
+            "Control_L",
+            "Shift_L",
+            "a"
+          ]
+        },
+        "kb": [
+          1,
+          0,
+          1
+        ]
+      },
+      {
+        "label": "Copy",
+        "icon": "edit-copy-symbolic",
+        "keys": [
+          "Control_L",
+          "Insert"
+        ],
+        "kb": [
+          1.5,
+          1,
+          1
+        ]
+      },
+      {
+        "label": "Paste",
+        "icon": "edit-paste-symbolic",
+        "keys": [
+          "Shift_L",
+          "Insert"
+        ],
+        "kb": [
+          2.5,
+          1,
+          1
+        ]
+      },
+      {
+        "label": "Esc",
+        "keys": [
+          "Escape"
+        ],
+        "kb": [
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "label": "Super",
+        "icon": "view-app-grid-symbolic",
+        "action": "super",
+        "kb": [
+          0,
+          2,
+          1.25
+        ]
+      },
+      {
+        "label": "Handy",
+        "icon": "audio-input-microphone-symbolic",
+        "command": [
+          "handy",
+          "--toggle-transcription"
+        ],
+        "holdToTalk": true,
+        "kb": [
+          4.75,
+          2,
+          1.25
+        ]
+      },
+      {
+        "label": "@",
+        "keys": [
+          "at"
+        ],
+        "kb": [
+          6.25,
+          0,
+          1
+        ]
+      },
+      {
+        "label": "/",
+        "keys": [
+          "slash"
+        ],
+        "kb": [
+          7.25,
+          0,
+          1
+        ]
+      },
+      {
+        "label": "Screenshot",
+        "icon": "camera-photo-symbolic",
+        "action": "screenshot",
+        "kb": [
+          8.25,
+          0,
+          1
+        ]
+      },
+      {
+        "label": "Up",
+        "symbol": "↑",
+        "keys": [
+          "Up"
+        ],
+        "kb": [
+          7.25,
+          1,
+          1
+        ]
+      },
+      {
+        "label": "Left",
+        "symbol": "←",
+        "keys": [
+          "Left"
+        ],
+        "kb": [
+          6.25,
+          2,
+          1
+        ]
+      },
+      {
+        "label": "Down",
+        "symbol": "↓",
+        "keys": [
+          "Down"
+        ],
+        "kb": [
+          7.25,
+          2,
+          1
+        ]
+      },
+      {
+        "label": "Right",
+        "symbol": "→",
+        "keys": [
+          "Right"
+        ],
+        "kb": [
+          8.25,
+          2,
+          1
+        ]
+      }
+    ]
+  }
+}

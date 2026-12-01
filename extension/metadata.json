@@ -1,0 +1,8 @@
+{
+  "uuid": "jusmouse@sigkappel.github.io",
+  "name": "jusmouse",
+  "description": "A persistent ring of keys around the cursor. Click a key to press it, hold it to hold the key. Toggled by the jusmouse daemon over D-Bus.",
+  "shell-version": ["48", "49", "50"],
+  "url": "https://github.com/sigkappel/jusmouse",
+  "version": 1
+}
