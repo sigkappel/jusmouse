@@ -9,6 +9,8 @@
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -18,6 +20,8 @@ const HOLD_US = 300 * 1000; // matches Handy's default hold threshold
 const FOLLOW_MS = 16;
 const STILL_PX = 3; // pointer moves smaller than this count as resting
 const SETTLE_PX = 6; // after a follow, the pointer ends this far inside the limit
+const ACTIVE_POLL_MS = 500; // how often to check activeWhen streams
+const ACTIVE_GRACE_US = 2500 * 1000; // after a click, trust the click this long
 
 // Each item has a label and one of:
 //   keys:    keyval names, held down together while the mouse button is held.
@@ -25,7 +29,12 @@ const SETTLE_PX = 6; // after a follow, the pointer ends this far inside the lim
 //            (space, Return, Left, Home, Page_Up, F5, Control_L, a, ...).
 //            (keysByApp: {"<app id>": [...]} overrides them for one app)
 //   command: argv run on click (add holdToTalk: true for push-to-talk)
-//   action:  built in: super, apps, screenshot, close
+//            activeWhen: {"pipewire": "<node name>"} turns the key red while
+//            that PipeWire stream exists, e.g. Handy's microphone while it
+//            records ("alsa_capture.handy").
+//   action:  built in: super, apps, screenshot, snippets, close
+//            (snippets: a list of saved text; click a row to type it. The
+//            list is in ~/.config/jusmouse/snippets.json.)
 // Optional `icon` (icon theme name) or `symbol` (a character such as ⌫)
 // is the key's picture. `labelStyle` picks picture, picture + label, or label.
 // `show: false` hides an item without deleting it. `action` wins over `command`. Override in the "ring" section of
@@ -50,18 +59,19 @@ const DEFAULTS = {
         {label: 'Space', keys: ['space'], kb: [1.25, 2, 3.5]},
         {label: 'Backspace', symbol: '⌫', keys: ['BackSpace'], kb: [3, 0, 2]},
         {label: 'Delete', symbol: '⌦', keys: ['Delete'], kb: [5, 0, 1]},
-        {label: 'Enter', symbol: '⏎', keys: ['Return'], kb: [3.75, 1, 2.25]},
-        {label: 'Tab', symbol: '⇥', keys: ['Tab'], kb: [0, 1, 1.5]},
-        // Ctrl+Insert and Shift+Insert work in both browsers and terminals.
-        {label: 'Copy', icon: 'edit-copy-symbolic', keys: ['Control_L', 'Insert'], kb: [1.5, 1, 1]},
-        {label: 'Paste', icon: 'edit-paste-symbolic', keys: ['Shift_L', 'Insert'], kb: [2.5, 1, 1]},
-        {label: 'Esc', keys: ['Escape'], kb: [0, 0, 1]},
+        {label: 'Enter', symbol: '⏎', keys: ['Return'], kb: [5, 1, 2]},
+        {label: 'Tab', keys: ['Tab'], kb: [0, 1, 1.5]},
         // Ghostty uses Ctrl+Shift+A; in Chrome that opens tab search.
-        {label: 'Select all', icon: 'edit-select-all-symbolic', keys: ['Control_L', 'a'],
-            keysByApp: {'com.mitchellh.ghostty': ['Control_L', 'Shift_L', 'a']}, kb: [1, 0, 1]},
+        {label: 'Select all', keys: ['Control_L', 'a'],
+            keysByApp: {'com.mitchellh.ghostty': ['Control_L', 'Shift_L', 'a']}, kb: [1.5, 1, 1.5]},
+        // Ctrl+Insert and Shift+Insert work in both browsers and terminals.
+        {label: 'Copy', icon: 'edit-copy-symbolic', keys: ['Control_L', 'Insert'], kb: [3, 1, 1]},
+        {label: 'Paste', icon: 'edit-paste-symbolic', keys: ['Shift_L', 'Insert'], kb: [4, 1, 1]},
+        {label: 'Esc', keys: ['Escape'], kb: [0, 0, 1]},
         // A simulated Super press from a click is cancelled by GNOME.
         {label: 'Super', icon: 'view-app-grid-symbolic', action: 'super', kb: [0, 2, 1.25]},
-        {label: 'Handy', icon: 'audio-input-microphone-symbolic', command: ['handy', '--toggle-transcription'], holdToTalk: true, kb: [4.75, 2, 1.25]},
+        {label: 'Handy', icon: 'audio-input-microphone-symbolic', command: ['handy', '--toggle-transcription'],
+            activeWhen: {pipewire: 'alsa_capture.handy'}, kb: [4.75, 2, 1.25]},
         {label: '@', keys: ['at'], kb: [6.25, 0, 1]},
         {label: '/', keys: ['slash'], kb: [7.25, 0, 1]},
         {label: 'Screenshot', icon: 'camera-photo-symbolic', action: 'screenshot', kb: [8.25, 0, 1]},
@@ -69,14 +79,28 @@ const DEFAULTS = {
         {label: 'Left', symbol: '←', keys: ['Left'], kb: [6.25, 2, 1]},
         {label: 'Down', symbol: '↓', keys: ['Down'], kb: [7.25, 2, 1]},
         {label: 'Right', symbol: '→', keys: ['Right'], kb: [8.25, 2, 1]},
+        {label: 'Snippets', icon: 'view-pin-symbolic', action: 'snippets', kb: [8.25, 1, 1]},
     ],
     closeKb: [2, 0, 1], // keyboard: where the ✕ key goes
+    // Snippets: "type" sends one key press per character, like a keyboard.
+    // "paste" puts the text on the clipboard and sends the paste keys: faster
+    // for long text, and it works for characters that are not on the keyboard.
+    snippetMode: 'type',
+    snippetTypeDelay: 6, // type mode: ms between key events
+    // Paste mode: keys that paste the clipboard. Shift+Insert works in
+    // Chrome, GTK apps and Ghostty (with its shift+insert keybind).
+    snippetPasteKeys: ['Shift_L', 'Insert'],
+    snippetPasteKeysByApp: {},
+    snippetRestoreClipboard: true, // put the old clipboard back after a paste
+    snippetCloseOnPaste: true, // close the list after a snippet is used
+    snippetWidth: 320, // list width, px
+    snippetMaxHeight: 420, // list height before it scrolls, px
 };
 
 // Fill in keyboard positions for items from an older ring.json that has none.
 const DEFAULT_KB = {
     ...Object.fromEntries(DEFAULTS.items.map(i => [i.label, i.kb])),
-    'Del': [5, 0, 1], '⌫': [3, 0, 2], '⌦': [5, 0, 1], '⏎': [3.75, 1, 2.25], '⇥': [0, 1, 1.5], // older labels
+    'Del': [5, 0, 1], '⌫': [3, 0, 2], '⌦': [5, 0, 1], '⏎': [5, 1, 2], '⇥': [0, 1, 1.5], // older labels
 };
 
 function style(state, round) {
@@ -87,6 +111,10 @@ function style(state, round) {
         return `${base} background-color: rgba(60,60,70,0.95); color: #ffffff; border: 1px solid rgba(255,255,255,0.4);`;
     case 'active':
         return `${base} background-color: #3584e4; color: #ffffff; border: 1px solid #99c1f1;`;
+    case 'recording':
+        return `${base} background-color: #c01c28; color: #ffffff; border: 1px solid #f66151;`;
+    case 'recordingHover':
+        return `${base} background-color: #e01b24; color: #ffffff; border: 1px solid #ffffff;`;
     case 'close':
         return `${base} background-color: rgba(30,30,34,0.7); color: #bbbbbb; font-size: 12px;`;
     case 'closeHover':
@@ -111,6 +139,43 @@ function loadConfig() {
     return DEFAULTS;
 }
 
+// Saved snippets: ~/.config/jusmouse/snippets.json, a list of
+// {"text": "...", "enter": true}. Only `text` is needed.
+// A plain string also works as an entry.
+function snippetsPath() {
+    return GLib.build_filenamev([GLib.get_user_config_dir(), 'jusmouse', 'snippets.json']);
+}
+
+function loadSnippets() {
+    try {
+        const [ok, bytes] = GLib.file_get_contents(snippetsPath());
+        if (!ok)
+            return [];
+        const list = JSON.parse(new TextDecoder().decode(bytes));
+        if (!Array.isArray(list))
+            throw new Error('not a list');
+        return list
+            .map(s => (typeof s === 'string' ? {text: s} : s))
+            .filter(s => typeof s?.text === 'string');
+    } catch (e) {
+        if (!e.matches?.(GLib.FileError, GLib.FileError.NOENT))
+            console.warn(`jusmouse: bad ${snippetsPath()}: ${e.message}`);
+        return [];
+    }
+}
+
+function saveSnippets(list) {
+    const path = snippetsPath();
+    GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o755);
+    GLib.file_set_contents(path, `${JSON.stringify(list, null, 2)}\n`);
+}
+
+// The row text: the first line of the text.
+function snippetTitle(s) {
+    const title = s.text.split('\n').find(l => l.trim()) || s.text;
+    return s.enter ? `${title}  ⏎` : title;
+}
+
 function keyvalOf(name) {
     const kv = Clutter[`KEY_${name}`];
     if (kv === undefined)
@@ -130,6 +195,13 @@ export class Ring {
         this._actor = null;
         this._cfg = DEFAULTS;
         this._lastSuper = 0;
+        this._popup = null; // the snippets list, when open
+        this._popupKey = null; // the key that opened it
+        this._grab = null; // keyboard grab while the "New snippet" form is open
+        this._watched = []; // keys with activeWhen: {key, node}
+        this._activeNodes = new Map(); // PipeWire node name -> last seen state
+        this._activePollId = 0;
+        this._activePolling = false;
     }
 
     get visible() {
@@ -144,12 +216,15 @@ export class Ring {
         Main.layoutManager.addTopChrome(this._actor);
         this._actAsOnScreenKeyboard(true);
         this._startFollow();
+        this._startActivePoll();
     }
 
     hide() {
         if (!this._actor)
             return;
         this._stopFollow();
+        this._stopActivePoll();
+        this._closeSnippets();
         this._releaseAll('hide');
         this._actAsOnScreenKeyboard(false);
         Main.layoutManager.removeChrome(this._actor);
@@ -171,7 +246,8 @@ export class Ring {
         if (on && !this._origContains) {
             const orig = box.contains;
             this._origContains = orig;
-            box.contains = actor => orig.call(box, actor) || Boolean(this._actor?.contains(actor));
+            box.contains = actor => orig.call(box, actor) ||
+                Boolean(this._actor?.contains(actor)) || Boolean(this._popup?.contains(actor));
         } else if (!on && this._origContains) {
             delete box.contains; // back to the class method
             this._origContains = null;
@@ -232,6 +308,69 @@ export class Ring {
         });
     }
 
+    // ---- activeWhen: red while a PipeWire stream exists ----
+
+    _startActivePoll() {
+        if (this._watched.length === 0)
+            return;
+        this._pollActive();
+        this._activePollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ACTIVE_POLL_MS, () => {
+            this._pollActive();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopActivePoll() {
+        if (this._activePollId) {
+            GLib.source_remove(this._activePollId);
+            this._activePollId = 0;
+        }
+    }
+
+    _pollActive() {
+        if (this._activePolling)
+            return;
+        this._activePolling = true;
+        let proc;
+        try {
+            proc = Gio.Subprocess.new(['pw-dump'],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (e) {
+            console.warn(`jusmouse: pw-dump failed: ${e.message}`);
+            this._activePolling = false;
+            this._stopActivePoll();
+            return;
+        }
+        proc.communicate_utf8_async(null, null, (_p, res) => {
+            this._activePolling = false;
+            let out = '';
+            try {
+                [, out] = proc.communicate_utf8_finish(res);
+            } catch (e) {
+                return;
+            }
+            const t = now();
+            for (const {key, node} of this._watched) {
+                const active = out.includes(`"node.name": "${node}"`);
+                this._activeNodes.set(node, active);
+                if (t < (key._graceUntil ?? 0))
+                    continue; // the app may still be starting or stopping
+                if (key._active !== active) {
+                    key._active = active;
+                    if (this._actor)
+                        this._setStyle(key);
+                }
+            }
+        });
+    }
+
+    // After a click, show the expected state at once. The poll confirms it.
+    _flipActive(key) {
+        key._active = !key._active;
+        key._graceUntil = now() + ACTIVE_GRACE_US;
+        this._setStyle(key);
+    }
+
     // ---- one-shot actions ----
 
     _flash(key) {
@@ -288,6 +427,8 @@ export class Ring {
             this._super(key);
         else if (name === 'screenshot')
             this._screenshot();
+        else if (name === 'snippets')
+            this._toggleSnippets(key);
         else if (name === 'apps')
             Main.overview.showApps();
         else if (name === 'close')
@@ -306,13 +447,373 @@ export class Ring {
         }
     }
 
+    // ---- snippets ----
+
+    _toggleSnippets(key) {
+        if (this._popup)
+            this._closeSnippets();
+        else
+            this._openSnippets(key);
+    }
+
+    // form: null for the plain list, {index: -1} for "New snippet", or
+    // {index: i} to edit snippet i.
+    _openSnippets(key, form = null) {
+        this._closeSnippets();
+        this._popupKey = key;
+        key._on = true;
+        this._setStyle(key);
+        const entries = [];
+        this._popup = this._buildSnippets(form, entries);
+        Main.layoutManager.addTopChrome(this._popup);
+        this._placeSnippets();
+        if (form)
+            this._grabForm(entries);
+    }
+
+    // The form needs the keyboard. Take it like a GNOME menu does, and give
+    // it back to the window when the form closes.
+    _grabForm(entries) {
+        const popup = this._popup;
+        this._grab = Main.pushModal(popup, {actionMode: Shell.ActionMode.POPUP});
+        entries[0].grab_key_focus();
+
+        popup.connect('captured-event', (_a, ev) => {
+            const type = ev.type();
+            if (type === Clutter.EventType.KEY_PRESS && ev.get_key_symbol() === Clutter.KEY_Escape) {
+                this._refreshSnippets();
+                return Clutter.EVENT_STOP;
+            }
+            if (type === Clutter.EventType.BUTTON_PRESS) {
+                // A click outside the list cancels the form.
+                const [x, y] = ev.get_coords();
+                const target = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+                if (!popup.contains(target)) {
+                    this._refreshSnippets();
+                    return Clutter.EVENT_STOP;
+                }
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _closeSnippets() {
+        if (this._popupKey) {
+            this._popupKey._on = false;
+            if (this._actor)
+                this._setStyle(this._popupKey);
+        }
+        this._popupKey = null;
+        if (this._grab) {
+            Main.popModal(this._grab);
+            this._grab = null;
+        }
+        if (!this._popup)
+            return;
+        Main.layoutManager.removeChrome(this._popup);
+        this._popup.destroy();
+        this._popup = null;
+    }
+
+    // Rebuild the list (or show a form) after the current event, so no actor
+    // is destroyed while it is still handling a click or a key.
+    _refreshSnippets(form = null) {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            const key = this._popupKey;
+            if (key && this._actor)
+                this._openSnippets(key, form);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // Beside the keys: on the right, or on the left if there is no room.
+    _placeSnippets() {
+        const popup = this._popup;
+        const {w} = this._geom;
+        const mon = global.display.get_monitor_geometry(global.display.get_current_monitor());
+        const pw = this._cfg.snippetWidth;
+        const [, ph] = popup.get_preferred_height(pw);
+        const gap = 8;
+        let x = this._actor.x + w + gap;
+        if (x + pw > mon.x + mon.width)
+            x = this._actor.x - pw - gap;
+        x = Math.max(mon.x, Math.min(x, mon.x + mon.width - pw));
+        const [, ky] = this._popupKey.get_transformed_position();
+        const y = Math.max(mon.y, Math.min(ky - 8, mon.y + mon.height - ph));
+        popup.set_position(Math.round(x), Math.round(y));
+    }
+
+    // A clickable box. It reacts on mouse press, like the keys. (St.Button
+    // reacts on release, and does not get it while the form holds the
+    // keyboard.) colors: [normal, hover] backgrounds.
+    _makeClickable(child, style, colors, onClick) {
+        const box = new St.Bin({reactive: true, track_hover: true, child});
+        const restyle = () => box.set_style(`${style} background-color: ${box.hover ? colors[1] : colors[0]};`);
+        box.connect('notify::hover', restyle);
+        restyle();
+        box.connect('button-press-event', (_a, ev) => {
+            if (ev.get_button() === Clutter.BUTTON_PRIMARY)
+                onClick();
+            return Clutter.EVENT_STOP;
+        });
+        return box;
+    }
+
+    _makeButton(text, onClick, kind = 'normal') {
+        const colors = {
+            normal: ['rgba(255,255,255,0.08)', 'rgba(255,255,255,0.16)'],
+            primary: ['#3584e4', '#4a90e8'],
+            danger: ['rgba(192,28,40,0.55)', 'rgba(192,28,40,0.85)'],
+        }[kind];
+        const label = new St.Label({text, y_align: Clutter.ActorAlign.CENTER});
+        const button = this._makeClickable(label,
+            'border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: bold; color: #ffffff;',
+            colors, onClick);
+        button._labelActor = label;
+        return button;
+    }
+
+    // One list row: click the text to type it; click ✎ to edit it.
+    _makeRow(text, {onClick, onEdit, dim = false} = {}) {
+        const row = new St.BoxLayout({x_expand: true, style: 'spacing: 4px;'});
+        const label = new St.Label({text, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        const color = dim ? 'color: #9a9a9a;' : 'color: #f2f2f2;';
+        const colors = ['rgba(255,255,255,0.04)', 'rgba(70,70,82,0.95)'];
+        const main = this._makeClickable(label, `border-radius: 6px; padding: 7px 10px; font-size: 13px; ${color}`,
+            colors, () => onClick?.());
+        main.x_expand = true;
+        row.add_child(main);
+        if (onEdit) {
+            const icon = new St.Icon({icon_name: 'document-edit-symbolic', icon_size: 14,
+                x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER});
+            row.add_child(this._makeClickable(icon, 'border-radius: 6px; padding: 7px 9px; color: #cfcfcf;',
+                colors, onEdit));
+        }
+        return row;
+    }
+
+    _makeEntry(hint, text = '') {
+        return new St.Entry({
+            hint_text: hint,
+            text,
+            can_focus: true,
+            x_expand: true,
+            style: 'background-color: rgba(255,255,255,0.08); color: #ffffff; caret-color: #ffffff;' +
+                ' border: 1px solid rgba(255,255,255,0.25); border-radius: 6px; padding: 6px 8px; font-size: 13px;',
+        });
+    }
+
+    // The form for a new snippet (index -1) or for editing snippet `index`:
+    // the text and "Press Enter after". Enter in the field saves.
+    _buildForm(index, entries) {
+        const list = loadSnippets();
+        const old = index >= 0 ? list[index] : null;
+        const form = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 6px; padding: 2px 0 6px 0;'});
+        const text = this._makeEntry('Text or command', old?.text ?? '');
+        entries.push(text);
+
+        let enter = Boolean(old?.enter);
+        const enterLabel = () => `${enter ? '☑' : '☐'}  Press Enter after`;
+        const enterToggle = this._makeButton(enterLabel(), () => {
+            enter = !enter;
+            enterToggle._labelActor.text = enterLabel();
+        });
+        enterToggle.x_align = Clutter.ActorAlign.START;
+
+        const save = () => {
+            const value = text.get_text();
+            if (!value.trim()) {
+                text.grab_key_focus();
+                return;
+            }
+            const current = loadSnippets();
+            const snippet = {...(index >= 0 ? current[index] : {}), text: value};
+            if (enter)
+                snippet.enter = true;
+            else
+                delete snippet.enter;
+            if (index >= 0 && index < current.length)
+                current[index] = snippet;
+            else
+                current.push(snippet);
+            saveSnippets(current);
+            this._refreshSnippets();
+        };
+        text.clutter_text.connect('activate', save);
+
+        const buttons = new St.BoxLayout({style: 'spacing: 6px;', x_expand: true});
+        if (old) {
+            buttons.add_child(this._makeButton('Delete', () => {
+                const current = loadSnippets();
+                current.splice(index, 1);
+                saveSnippets(current);
+                this._refreshSnippets();
+            }, 'danger'));
+        }
+        buttons.add_child(new St.Widget({x_expand: true})); // pushes the next buttons right
+        buttons.add_child(this._makeButton('Cancel', () => this._refreshSnippets()));
+        buttons.add_child(this._makeButton('Save', save, 'primary'));
+
+        form.add_child(new St.Label({
+            text: old ? 'Edit snippet' : 'New snippet',
+            style: 'color: #cfcfcf; font-size: 11px; font-weight: bold; padding: 0 2px;',
+        }));
+        form.add_child(text);
+        form.add_child(enterToggle);
+        form.add_child(buttons);
+        return form;
+    }
+
+    _buildSnippets(form, entries) {
+        const cfg = this._cfg;
+        const list = loadSnippets();
+        const panel = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            width: cfg.snippetWidth,
+            style: 'background-color: rgba(30,30,34,0.96); border: 1px solid rgba(255,255,255,0.18);' +
+                ' border-radius: 10px; padding: 6px; spacing: 4px;',
+        });
+        // Clicks in the gaps must not reach the window below.
+        panel.connect('button-press-event', () => Clutter.EVENT_STOP);
+
+        if (form) {
+            panel.add_child(this._buildForm(form.index, entries));
+            return panel; // only the form, so the list does not jump around
+        }
+
+        panel.add_child(this._makeRow('＋  New snippet', {onClick: () => this._refreshSnippets({index: -1})}));
+        const rows = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 4px;', x_expand: true});
+        if (list.length === 0)
+            rows.add_child(this._makeRow('No snippets yet.', {dim: true}));
+        list.forEach((s, i) => rows.add_child(this._makeRow(snippetTitle(s), {
+            onClick: () => this._useSnippet(s),
+            onEdit: () => this._refreshSnippets({index: i}),
+        })));
+        panel.add_child(new St.ScrollView({
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            x_expand: true,
+            style: `max-height: ${cfg.snippetMaxHeight}px;`,
+            child: rows,
+        }));
+        return panel;
+    }
+
+    // Press the keys one after another, then release them in reverse, with
+    // a short pause between steps. Apps can miss a modifier (Shift) when the
+    // whole chord arrives at the same instant.
+    _tapKeys(keyvals, done = null) {
+        const steps = [
+            ...keyvals.map(kv => [kv, Clutter.KeyState.PRESSED]),
+            ...[...keyvals].reverse().map(kv => [kv, Clutter.KeyState.RELEASED]),
+        ];
+        let i = 0;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 15, () => {
+            if (!this._vkbd)
+                return GLib.SOURCE_REMOVE;
+            const [kv, state] = steps[i++];
+            this._vkbd.notify_keyval(now(), kv, state);
+            if (i < steps.length)
+                return GLib.SOURCE_CONTINUE;
+            done?.();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _useSnippet(s) {
+        this._log(`snippet (${this._cfg.snippetMode}): ${snippetTitle(s)}`);
+        if (this._cfg.snippetCloseOnPaste)
+            this._closeSnippets();
+        const enter = () => {
+            if (s.enter)
+                this._tapKeys([Clutter.KEY_Return]);
+        };
+        if (this._cfg.snippetMode === 'paste')
+            this._pasteSnippet(s, enter);
+        else
+            this._typeText(s.text, enter);
+    }
+
+    // Type the text one key at a time, like a keyboard. Mutter adds Shift
+    // (or AltGr) for characters that need it. A character that is not on
+    // the keyboard layout is skipped; use snippetMode "paste" for those.
+    _typeText(text, done) {
+        const keyvals = [];
+        for (const ch of text.replace(/\r\n?/g, '\n')) {
+            if (ch === '\n')
+                keyvals.push(Clutter.KEY_Return);
+            else if (ch === '\t')
+                keyvals.push(Clutter.KEY_Tab);
+            else
+                keyvals.push(Clutter.unicode_to_keysym(ch.codePointAt(0)));
+        }
+        let i = 0;
+        let pressed = false;
+        // Short wait first, so the click on the list is over.
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 40, () => {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.max(1, this._cfg.snippetTypeDelay), () => {
+                if (!this._vkbd)
+                    return GLib.SOURCE_REMOVE;
+                if (i >= keyvals.length) {
+                    done?.();
+                    return GLib.SOURCE_REMOVE;
+                }
+                this._vkbd.notify_keyval(now(), keyvals[i],
+                    pressed ? Clutter.KeyState.RELEASED : Clutter.KeyState.PRESSED);
+                if (pressed)
+                    i++;
+                pressed = !pressed;
+                return GLib.SOURCE_CONTINUE;
+            });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // Put the text on the clipboard, send the paste keys, and later put the
+    // old clipboard back.
+    _pasteSnippet(s, done) {
+        const cfg = this._cfg;
+        const clip = St.Clipboard.get_default();
+        const CLIP = St.ClipboardType.CLIPBOARD;
+        const pasteKeys = this._keysFor({label: 'snippet paste', keys: cfg.snippetPasteKeys,
+            keysByApp: cfg.snippetPasteKeysByApp});
+        clip.get_text(CLIP, (_c, old) => {
+            clip.set_text(CLIP, s.text);
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+                this._tapKeys(pasteKeys, () => {
+                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+                        done?.();
+                        return GLib.SOURCE_REMOVE;
+                    });
+                });
+                return GLib.SOURCE_REMOVE;
+            });
+            if (!cfg.snippetRestoreClipboard || old === null)
+                return;
+            // Wait for the app to read the clipboard. Restore only if the
+            // user did not copy something new in the meantime.
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+                clip.get_text(CLIP, (_c2, cur) => {
+                    if (cur === s.text)
+                        clip.set_text(CLIP, old);
+                });
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
     // ---- UI ----
 
     _setStyle(key) {
         let state = key.hover ? 'hover' : 'normal';
         if (key._isClose)
             state = key.hover ? 'closeHover' : 'close';
-        else if (this._held.has(key) || key._flash)
+        else if (key._active)
+            state = key.hover ? 'recordingHover' : 'recording';
+        else if (this._held.has(key) || key._flash || key._on)
             state = 'active';
         key.set_style(style(state, key._round));
     }
@@ -392,6 +893,7 @@ export class Ring {
         // Not reactive: clicks in the gaps fall through to the window below.
         // Items with show: false stay in the settings but are not drawn.
         cfg = {...cfg, items: cfg.items.filter(item => item.show !== false)};
+        this._watched = [];
         const widget = cfg.layout === 'keyboard' ? this._buildKeyboard(cfg) : this._buildRing(cfg);
         const [px, py] = global.get_pointer();
         this._place(widget, px, py);
@@ -473,6 +975,13 @@ export class Ring {
 
         if (item.action) {
             onPress(() => this._action(item.action, key));
+        } else if (item.command && item.activeWhen?.pipewire) {
+            // A toggle (like Handy): red while its stream exists.
+            const node = item.activeWhen.pipewire;
+            key._active = this._activeNodes.get(node) ?? false;
+            this._setStyle(key);
+            this._watched.push({key, node});
+            onPress(() => this._spawn(item.command) && this._flipActive(key));
         } else if (item.command && !item.holdToTalk) {
             onPress(() => this._spawn(item.command) && this._flash(key));
         } else {
@@ -555,8 +1064,8 @@ export class Ring {
                 this._releaseAll(`poll mods=0x${mods.toString(16)}`);
             return; // stay still while a key is held
         }
-        if (this._gliding || !this._cfg.follow)
-            return;
+        if (this._gliding || !this._cfg.follow || this._popup)
+            return; // the keys stay put while the snippets list is open
 
         const target = this._followTarget(px, py);
         const t = now();

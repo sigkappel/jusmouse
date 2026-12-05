@@ -4,6 +4,7 @@ Mouse buttons for keyboard keys on GNOME (Wayland).
 
 - **Back thumb button** opens on-screen keys at the cursor, as a ring or a small keyboard. Click it again to close them.
 - **Click a key** to press it once. **Hold a key** to hold it down (key repeat, push-to-talk).
+- **Pin key** opens your saved snippets: text and commands you type often. Click one to type it.
 - **Other buttons** send any key or shortcut, with separate tap and hold actions. By default the wheel click copies and the front thumb button pastes.
 
 The focused window keeps keyboard focus while you use the ring, so keys go where your text cursor is.
@@ -83,8 +84,8 @@ To add a key, add an item to `items`. To hide one without deleting it, add `"sho
 Each item has a `label` and one of:
 
 - `keys`: names of keys held down together. Any key works. Names are X keysym names: `space`, `Return`, `BackSpace`, `Delete`, `Tab`, `Escape`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `Page_Up`, `Page_Down`, `F1` to `F12`, `Control_L`, `Shift_L`, `Alt_L`, letters such as `a`. The full list is in `/usr/include/xkbcommon/xkbcommon-keysyms.h` (drop the `XKB_KEY_` prefix). Add `"keysByApp": {"<app id>": [keys]}` to send other keys when that app has focus. For example, Select all sends Ctrl+Shift+A in Ghostty (`com.mitchellh.ghostty`) and Ctrl+A elsewhere.
-- `command`: a program to run on click. Add `"holdToTalk": true` for a toggle command like Handy's: press starts, release after a hold stops, a quick click leaves it running.
-- `action`: `super` (click toggles the overview, double-click opens the app grid), `apps` (app grid), `screenshot` (GNOME's screenshot tool, with the keys hidden while it is open) or `close`.
+- `command`: a program to run on click. Add `"holdToTalk": true` for a toggle command like Handy's: press starts, release after a hold stops, a quick click leaves it running. Or add `"activeWhen": {"pipewire": "<node name>"}` for a plain toggle that shows its state: the key is red while that PipeWire stream exists. For Handy, use `"alsa_capture.handy"`: click once to record (red), click again to stop. The key follows Handy, so it is also right when you start or stop Handy another way. Find node names with `pw-dump | grep node.name`.
+- `action`: `super` (click toggles the overview, double-click opens the app grid), `apps` (app grid), `screenshot` (GNOME's screenshot tool, with the keys hidden while it is open), `snippets` (your saved snippets, see below) or `close`.
 
 A key's picture is `"icon"` (an icon theme name, such as `edit-copy-symbolic`) or `"symbol"` (a character, such as `⌫`). `labelStyle` decides if the picture, the `label`, or both show.
 
@@ -95,6 +96,43 @@ Notes:
 - Use `"action": "super"` for Super, not `"keys": ["Super_L"]`. GNOME cancels a Super press when a mouse click happens while it is down.
 - On-screen keys stay inside GNOME. Apps that read the keyboard device directly, like Handy, do not see them. Use Handy's command, not Ctrl+Space.
 - Clicking the keys does not take focus from GNOME's own search fields. While open, the keys count as GNOME's on-screen keyboard.
+
+### Snippets
+
+The pin key (`"action": "snippets"`) opens a list of saved text beside the keys.
+
+- **Click a row** to type its text into the focused window.
+- **New snippet** opens a form. Type the text or command. Click **Press Enter after** to run a command when you click it. Press Enter or click **Save**. Esc, **Cancel**, or a click outside the list cancels. While the form is open, the ring keys do not work.
+- **Click ✎** on a row to edit it: change the text, the Enter option, or click **Delete** to remove it.
+
+The list is in `~/.config/jusmouse/snippets.json`. You can also edit it by hand, for example to add text with more than one line:
+
+```json
+[
+  {"text": "Thanks,\nAlex"},
+  {"text": "sudo apt update && sudo apt upgrade", "enter": true},
+  "A plain string also works"
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `text` | The text to type. Needed. |
+| `enter` | `true`: press Enter after the text, to run a command. |
+
+A snippet is typed one key at a time, like on a keyboard. A character that is not on your keyboard layout (such as an emoji) is skipped. For those, set `snippetMode` to `"paste"`: jusmouse then puts the text on the clipboard, sends Shift+Insert, and after one second puts your old clipboard back. Settings in the `ring` section:
+
+| Setting | Meaning |
+|---|---|
+| `snippetMode` | `"type"` (default): type each key. `"paste"`: paste through the clipboard. |
+| `snippetTypeDelay` | Type mode: ms between key events. Default 6. Make it larger if an app drops characters. |
+| `snippetPasteKeys` | Paste mode: keys that paste. Default `["Shift_L", "Insert"]`. |
+| `snippetPasteKeysByApp` | Other paste keys for one app, such as `{"org.gnome.Terminal": ["Control_L", "Shift_L", "v"]}`. |
+| `snippetRestoreClipboard` | Paste mode: `false`: leave the snippet on the clipboard. |
+| `snippetCloseOnPaste` | `false`: keep the list open after you use a snippet. |
+| `snippetWidth`, `snippetMaxHeight` | List size, in pixels. The list scrolls when it is taller. |
+
+The keys stay in place while the list is open.
 
 ## Copy and paste in terminals
 

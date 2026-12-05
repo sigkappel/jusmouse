@@ -80,14 +80,13 @@
           "Return"
         ],
         "kb": [
-          3.75,
+          5,
           1,
-          2.25
+          2
         ]
       },
       {
         "label": "Tab",
-        "symbol": "⇥",
         "keys": [
           "Tab"
         ],
@@ -99,7 +98,6 @@
       },
       {
         "label": "Select all",
-        "icon": "edit-select-all-symbolic",
         "keys": [
           "Control_L",
           "a"
@@ -112,9 +110,9 @@
           ]
         },
         "kb": [
+          1.5,
           1,
-          0,
-          1
+          1.5
         ]
       },
       {
@@ -125,7 +123,7 @@
           "Insert"
         ],
         "kb": [
-          1.5,
+          3,
           1,
           1
         ]
@@ -138,7 +136,7 @@
           "Insert"
         ],
         "kb": [
-          2.5,
+          4,
           1,
           1
         ]
@@ -171,12 +169,14 @@
           "handy",
           "--toggle-transcription"
         ],
-        "holdToTalk": true,
         "kb": [
           4.75,
           2,
           1.25
-        ]
+        ],
+        "activeWhen": {
+          "pipewire": "alsa_capture.handy"
+        }
       },
       {
         "label": "@",
@@ -257,7 +257,26 @@
           2,
           1
         ]
+      },
+      {
+        "label": "Snippets",
+        "icon": "view-pin-symbolic",
+        "action": "snippets",
+        "kb": [
+          8.25,
+          1,
+          1
+        ]
       }
-    ]
+    ],
+    "snippetMode": "type",
+    "snippetTypeDelay": 6,
+    "snippetPasteKeys": [
+      "Shift_L",
+      "Insert"
+    ],
+    "snippetPasteKeysByApp": {},
+    "snippetRestoreClipboard": true,
+    "snippetCloseOnPaste": true
   }
 }
